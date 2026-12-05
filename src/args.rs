@@ -268,7 +268,7 @@ impl HydraCheckCli {
             _ if has_known_arch_suffix => "".into(),
             None => warn_unknown_arch(),
             // empty --arch is useful for aggregate job such as the channel tests
-            // e.g. https://hydra.nixos.org/job/nixpkgs/unstable/unstable
+            // e.g. https://hydra.nixos.org/job/nixpkgs/unstable/tested
             Some(arch) if arch.is_empty() => "".into(),
             Some(arch) => format!(".{arch}"),
         };
@@ -298,8 +298,7 @@ impl HydraCheckCli {
             //
             let aggregate_job = match jobset.as_str() {
                 x if x.ends_with("darwin") => "darwin-tested",
-                x if x.starts_with("nixpkgs/") => "unstable",
-                x if x.starts_with("nixos/") => "tested",
+                x if x.starts_with("nixpkgs/") || x.starts_with("nixos/") => "tested",
                 _ => {
                     let default = "tested";
                     warn!(
@@ -446,6 +445,19 @@ fn guess_jobset() {
         eprintln!("{channel} => {jobset}");
         let args = HydraCheckCli::parse_from(["hydra-check", "--channel", channel]).guess_jobset();
         debug_assert_eq!(args.jobset, Some(jobset.into()));
+    }
+}
+
+#[test]
+fn guess_nixpkgs_release_job() {
+    for (channel, aggregate_job) in [
+        ("master", "tested"),
+        ("staging-next", "tested"),
+        ("nixpkgs-26.05-darwin", "darwin-tested"),
+    ] {
+        let args = HydraCheckCli::parse_from(["hydra-check", "--releases", "--channel", channel])
+            .guess_jobset();
+        assert_eq!(args.guess_packages(), [aggregate_job], "{channel}");
     }
 }
 
