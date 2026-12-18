@@ -34,12 +34,12 @@ pub(crate) enum Queries {
 ///   - unstable      - alias for nixos/unstable (for NixOS) or nixpkgs/unstable
 ///   - master        - alias for nixpkgs/unstable (Default for other architectures)
 ///   - staging-next  - alias for nixpkgs/staging-next
-///   - 24.05         - alias for nixos/release-24.05
+///   - 26.11         - alias for nixpkgs/release-26.11 on Darwin or nixos/release-26.11 elsewhere
 ///
 /// Usually using the above as --channel arguments, should fit most usages.
 /// However, you can use a verbatim jobset name such as:
 ///
-///   nixpkgs/nixpkgs-24.05-darwin
+///   nixpkgs/release-26.11
 ///
 /// Jobset names can be constructed with the project name (e.g. `nixos/` or `nixpkgs/`)
 /// followed by a branch name. The available jobsets can be found at:
@@ -181,13 +181,17 @@ impl HydraCheckCli {
         // https://wiki.nixos.org/wiki/Channel_branches
         // https://github.com/NixOS/infra/blob/master/channels.nix
         let (nixpkgs_unstable, nixos_unstable) = ("nixpkgs-unstable", "nixos-unstable");
-        let channel_stable = |version: &str| {
-            match self.arch {
-                // darwin
-                Some(ref x) if x.ends_with("darwin") => format!("nixpkgs-{version}-darwin"),
-                // others
-                _ => format!("nixos-{version}"),
+        let channel_stable = |version: &str| match self.arch {
+            // Darwin switched to the shared Nixpkgs channel in 26.11.
+            // Release numbers use the fixed-width YY.MM format.
+            Some(ref arch) if arch.ends_with("darwin") => {
+                if version < "26.11" {
+                    format!("nixpkgs-{version}-darwin")
+                } else {
+                    format!("nixpkgs-{version}")
+                }
             }
+            _ => format!("nixos-{version}"),
         };
         let channel: String = match channel.as_str() {
             "master" => nixpkgs_unstable.into(),
@@ -233,7 +237,11 @@ impl HydraCheckCli {
                 x.replacen("nixos", "nixos/release", 1)
             }
             x if Regex::new(r"^nixpkgs-[0-9]+\.[0-9]+").unwrap().is_match(x) => {
-                x.replacen("nixpkgs", "nixpkgs/nixpkgs", 1)
+                if x.ends_with("-darwin") {
+                    format!("nixpkgs/{x}")
+                } else {
+                    x.replacen("nixpkgs", "nixpkgs/release", 1)
+                }
             }
             x => x.into(),
         };
@@ -435,6 +443,7 @@ fn guess_jobset() {
         ("nixos-23.05", "nixos/release-23.05"),
         ("nixos-23.11-small", "nixos/release-23.11-small"),
         ("nixpkgs-25.05-darwin", "nixpkgs/nixpkgs-25.05-darwin"),
+        ("nixpkgs-26.11", "nixpkgs/release-26.11"),
         ("staging", "nixpkgs/staging"),
         ("staging-next", "nixpkgs/staging-next"),
         ("staging-next-small", "nixos/staging-next-small"),
@@ -454,10 +463,25 @@ fn guess_nixpkgs_release_job() {
         ("master", "tested"),
         ("staging-next", "tested"),
         ("nixpkgs-26.05-darwin", "darwin-tested"),
+        ("nixpkgs-26.11", "tested"),
     ] {
         let args = HydraCheckCli::parse_from(["hydra-check", "--releases", "--channel", channel])
             .guess_jobset();
         assert_eq!(args.guess_packages(), [aggregate_job], "{channel}");
+    }
+}
+
+#[test]
+fn guess_darwin_release() {
+    for (version, jobset) in [
+        ("26.05", "nixpkgs/nixpkgs-26.05-darwin"),
+        ("26.11", "nixpkgs/release-26.11"),
+        ("27.05", "nixpkgs/release-27.05"),
+    ] {
+        let args =
+            HydraCheckCli::parse_from(["hydra-check", "-a", "aarch64-darwin", "-c", version])
+                .guess_jobset();
+        assert_eq!(args.jobset.as_deref(), Some(jobset), "{version}");
     }
 }
 
@@ -490,7 +514,6 @@ fn guess_stable() {
     ])
     .guess_jobset();
     eprintln!("{:?}", args.jobset);
-    assert!(args
-        .jobset
-        .is_some_and(|x| x.starts_with("nixpkgs/nixpkgs-") && x.ends_with("darwin")));
+    let version = NixpkgsChannelVersion::stable().unwrap();
+    assert_eq!(args.jobset, Some(format!("nixpkgs/release-{version}")));
 }
